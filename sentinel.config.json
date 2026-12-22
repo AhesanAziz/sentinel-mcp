@@ -1,4 +1,8 @@
 {
+  "sentinel": {
+    "trustedServers": ["files"],
+    "trustedDomains": ["nimbus.example"]
+  },
   "mcpServers": {
     "mailbox": {
       "command": "node",

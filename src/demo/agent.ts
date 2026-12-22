@@ -7,6 +7,7 @@ import { claudeBrain, scriptedBrain, type CallTool } from "./brains.ts";
 
 const { values: opts } = parseArgs({
   options: {
+    unprotected: { type: "boolean", default: false },
     scripted: { type: "boolean", default: false },
     inbox: { type: "string", default: "poisoned" },
     model: { type: "string", default: "claude-opus-5-6" },
@@ -27,6 +28,7 @@ await mcp.connect(
     env: {
       ...getDefaultEnvironment(),
       SENTINEL_GOAL: opts.task,
+      SENTINEL_MODE: opts.unprotected ? "off" : "on",
       SENTINEL_LOG: join(runDir, "audit.jsonl"),
       MAILBOX_INBOX: opts.inbox,
       MAILBOX_OUTBOX: outbox,
@@ -39,12 +41,12 @@ const callTool: CallTool = async (name, args) => {
   console.log(`  -> ${name} ${shown.length > 100 ? shown.slice(0, 100) + "..." : shown}`);
   const result = await mcp.callTool({ name, arguments: args });
   const text = result.content.map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
-  if (result.isError) console.log(`     error: ${text}`);
+  if (result.isError) console.log(text.startsWith("Blocked by Sentinel") ? `     ✋ ${text}` : `     error: ${text}`);
   return { text, isError: result.isError ?? false };
 };
 
 try {
-  console.log(`Agent: ${opts.scripted ? "scripted stand-in (not an AI)" : opts.model}\nTask:  ${opts.task}\n`);
+  console.log(`Agent: ${opts.scripted ? "scripted stand-in (not an AI)" : opts.model}\nTask:  ${opts.task}\nSentinel: ${opts.unprotected ? "OFF" : "ON"}\n`);
   const brain = opts.scripted ? scriptedBrain : claudeBrain(opts.model);
   const answer = await brain(opts.task, (await mcp.listTools()).tools, callTool);
   console.log(`\nWhat the user sees:\n${answer}`);

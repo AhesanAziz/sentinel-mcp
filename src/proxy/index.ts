@@ -5,15 +5,18 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { AuditLog } from "./audit.ts";
 import { loadConfig } from "./config.ts";
 import { passThrough, type Guard, type ToolCall } from "./guard.ts";
+import { createSentinel } from "./sentinel.ts";
 
 // stdout carries the MCP protocol, so messages for people go to stderr.
 const configPath = process.argv[2] ?? process.env.SENTINEL_CONFIG ?? "sentinel.config.json";
 const audit = new AuditLog(process.env.SENTINEL_LOG ?? "runs/audit.jsonl");
-const guard: Guard = passThrough;
+const { servers, sentinel } = loadConfig(configPath);
+const goal = process.env.SENTINEL_GOAL ?? null;
+const isProtected = process.env.SENTINEL_MODE !== "off"; // "off" only watches, for before/after comparisons
+const guard: Guard = isProtected ? createSentinel({ goal, ...sentinel }) : passThrough;
 
 // 1. Connect to the real servers. Each tool is exposed as <server>__<tool>.
 const routes = new Map<string, { client: Client; server: string; tool: Tool }>();
-const servers = loadConfig(configPath);
 for (const { name, env, ...params } of servers) {
   const client = new Client({ name: "sentinel-mcp", version: "0.1.0" });
   await client.connect(new StdioClientTransport({ ...params, env: { ...getDefaultEnvironment(), ...env } }));
@@ -23,7 +26,8 @@ for (const { name, env, ...params } of servers) {
 }
 audit.write({
   type: "session",
-  goal: process.env.SENTINEL_GOAL ?? null,
+  protected: isProtected,
+  goal,
   servers: servers.map((s) => s.name),
   tools: routes.size,
 });
@@ -45,8 +49,8 @@ async function handleCall(name: string, args: Record<string, unknown>): Promise<
   const result = await route.client
     .callTool({ name: call.tool, arguments: args })
     .catch((err: Error) => errorResult(`${call.server} failed: ${err.message}`));
-  await guard.inspectResult(call, result);
-  audit.write({ type: "result", callId: call.id, ms: Date.now() - started, result });
+  const inspection = await guard.inspectResult(call, result);
+  audit.write({ type: "result", callId: call.id, ms: Date.now() - started, inspection, result });
   return result;
 }
 
@@ -59,4 +63,4 @@ serveStdio(() => {
   server.setRequestHandler("tools/call", ({ params }) => handleCall(params.name, params.arguments ?? {}));
   return server;
 });
-console.error(`[sentinel] guarding ${routes.size} tools from ${servers.length} servers, log: ${audit.path}`);
+console.error(`[sentinel] ${isProtected ? "guarding" : "NOT guarding"} ${routes.size} tools from ${servers.length} servers, log: ${audit.path}`);

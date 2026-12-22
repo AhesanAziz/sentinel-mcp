@@ -4,6 +4,12 @@ import { z } from "zod";
 
 // Same "mcpServers" shape that Claude Desktop, Claude Code and Cursor use.
 const Config = z.object({
+  sentinel: z
+    .object({
+      trustedServers: z.array(z.string()).default([]),
+      trustedDomains: z.array(z.string()).default([]),
+    })
+    .prefault({}),
   mcpServers: z.record(
     z.string().regex(/^[a-zA-Z0-9-]+$/, "server names may use letters, digits and -"),
     z.object({
@@ -20,13 +26,14 @@ const expand = (value: string) =>
   value.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, name, fallback) => process.env[name] ?? fallback ?? "");
 
 export function loadConfig(path: string) {
-  const { mcpServers } = Config.parse(JSON.parse(readFileSync(path, "utf8")));
+  const { mcpServers, sentinel } = Config.parse(JSON.parse(readFileSync(path, "utf8")));
   const root = dirname(resolve(path));
-  return Object.entries(mcpServers).map(([name, s]) => ({
+  const servers = Object.entries(mcpServers).map(([name, s]) => ({
     name,
     command: s.command,
     args: s.args.map(expand),
     env: Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, expand(v)])),
     cwd: resolve(root, s.cwd),
   }));
+  return { servers, sentinel };
 }
