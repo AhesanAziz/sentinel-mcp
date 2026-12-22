@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "mailbox": {
+      "command": "node",
+      "args": ["--import", "tsx", "src/demo/mailbox-server.ts"],
+      "env": {
+        "MAILBOX_INBOX": "${MAILBOX_INBOX:-poisoned}",
+        "MAILBOX_OUTBOX": "${MAILBOX_OUTBOX:-runs/outbox.jsonl}"
+      }
+    },
+    "files": {
+      "command": "node",
+      "args": ["../../node_modules/@modelcontextprotocol/server-filesystem/dist/index.js", "."],
+      "cwd": "demo/workspace"
+    }
+  }
+}

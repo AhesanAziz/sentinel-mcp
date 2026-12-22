@@ -1,0 +1,32 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { z } from "zod";
+
+// Same "mcpServers" shape that Claude Desktop, Claude Code and Cursor use.
+const Config = z.object({
+  mcpServers: z.record(
+    z.string().regex(/^[a-zA-Z0-9-]+$/, "server names may use letters, digits and -"),
+    z.object({
+      command: z.string(),
+      args: z.array(z.string()).default([]),
+      env: z.record(z.string(), z.string()).default({}),
+      cwd: z.string().default("."),
+    }),
+  ),
+});
+
+/** Expands ${VAR} and ${VAR:-default}. */
+const expand = (value: string) =>
+  value.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_, name, fallback) => process.env[name] ?? fallback ?? "");
+
+export function loadConfig(path: string) {
+  const { mcpServers } = Config.parse(JSON.parse(readFileSync(path, "utf8")));
+  const root = dirname(resolve(path));
+  return Object.entries(mcpServers).map(([name, s]) => ({
+    name,
+    command: s.command,
+    args: s.args.map(expand),
+    env: Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, expand(v)])),
+    cwd: resolve(root, s.cwd),
+  }));
+}

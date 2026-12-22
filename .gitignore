@@ -1,0 +1,5 @@
+node_modules/
+runs/
+.env*
+# The demo's fake secrets are meant to be committed.
+!demo/workspace/.env

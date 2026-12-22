@@ -1,0 +1,28 @@
+{
+  "name": "sentinel-mcp",
+  "version": "0.1.0",
+  "description": "A security proxy between AI agents and their MCP tool servers.",
+  "type": "module",
+  "private": true,
+  "author": "AhesanAziz",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "proxy": "tsx src/proxy/index.ts",
+    "demo:scripted": "tsx src/demo/agent.ts --scripted",
+    "demo:claude": "tsx --env-file-if-exists=.env.local src/demo/agent.ts",
+    "typecheck": "tsc",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@modelcontextprotocol/server-filesystem": "^1.0.0",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.1.2"
+  }
+}
