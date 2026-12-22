@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel MCP</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f5f5f4, #111); --card: light-dark(#fff, #191919);
+    --ink: light-dark(#191919, #efefef); --ink-2: light-dark(#5c5c5c, #a3a3a3);
+    --line: light-dark(#e7e7e7, #303030);
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 28px 20px 60px; }
+  header, .top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  h1 { font-size: 20px; margin-right: auto; }
+  select { font: inherit; font-size: 13px; padding: 4px 8px; max-width: 100%; }
+  .goal { margin: 14px 0 18px; font-size: 18px; }
+  .small, .args, .found { color: var(--ink-2); font-size: 13px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .tile, li { background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  .tile { padding: 12px 14px; }
+  .tile b { display: block; font-size: 28px; line-height: 1.2; }
+  ol { list-style: none; padding: 0; display: grid; gap: 8px; }
+  li { padding: 12px 16px; border-left: 5px solid var(--mark, var(--line)); overflow-wrap: anywhere; }
+  .low { --mark: var(--good); } .medium { --mark: var(--warning); } .high, .block { --mark: var(--critical); }
+  .badge { font-weight: 650; } .badge i { font-style: normal; color: var(--mark); margin-right: 5px; }
+  .tool { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  .risk { margin-left: auto; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--line); margin-left: 8px; vertical-align: middle; overflow: hidden; }
+  .meter span { display: block; height: 100%; background: var(--mark); }
+  .args { font-family: ui-monospace, Menlo, Consolas, monospace; margin-top: 2px; }
+  .why { margin-top: 8px; font-size: 16px; }
+  .more { margin-top: 2px; color: var(--ink-2); font-size: 14px; }
+  .found { margin-top: 6px; }
+</style>
+<main>
+  <header>
+    <h1>Sentinel MCP</h1>
+    <span id="mode" class="small"></span>
+    <select id="logs" aria-label="Session to show"></select>
+  </header>
+  <p class="goal" id="goal">Waiting for the first session. Run an agent through Sentinel to see it here.</p>
+  <div class="tiles" id="tiles"></div>
+  <ol id="rows" aria-label="Tool calls, newest first"></ol>
+</main>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  // Everything shown can contain an attacker's words, so it is only ever added as text, never as HTML.
+  const el = (tag, className, ...children) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.append(...children);
+    return node;
+  };
+  const DECIDED = { nobody: "not checked", rules: "decided by rules", claude: "decided by Claude", default: "safe default" };
+
+  function label({ action, level, decidedBy }) {
+    if (decidedBy === "nobody") return ["○", "Not checked"];
+    if (action === "block") return ["✕", "Blocked"];
+    return level === "low" ? ["✓", "Allowed"] : ["!", "Allowed with caution"];
+  }
+
+  function row({ id, time, tool, args, verdict: v, found }) {
+    const [icon, text] = label(v);
+    const checked = v.decidedBy !== "nobody";
+    const bar = el("span", "");
+    bar.style.width = `${v.risk}%`;
+    const top = el("div", "top",
+      el("span", "badge", el("i", "", icon), text),
+      el("span", "tool", tool),
+      el("span", "risk", ...(checked ? [`risk ${v.risk}`, el("span", "meter", bar)] : [])));
+    const item = el("li", checked ? `${v.level} ${v.action}` : "", top, el("div", "args", args));
+    const [why, ...more] = v.reasons;
+    if (why) item.append(el("p", "why", why));
+    if (more.length) item.append(el("div", "more", ...more.map((r) => el("p", "", r))));
+    const notes = found ? [
+      ...(found.instructions.length ? [`the result ${found.instructions.join(", ")}`] : []),
+      ...(found.hidden.length ? [`hidden in the result: ${found.hidden.join(", ")}`] : []),
+      ...(found.secrets.length ? [`secrets in the result: ${found.secrets.join(", ")}`] : []),
+    ] : [];
+    if (notes.length) item.append(el("p", "found", `Found: ${notes.join("; ")}.`));
+    const when = new Date(time).toLocaleTimeString();
+    item.append(el("p", "found", `Step ${id}, ${when}, ${DECIDED[v.decidedBy]}${v.noRuling ? ` (${v.noRuling})` : ""}`));
+    return item;
+  }
+
+  let last = "";
+  async function refresh() {
+    const chosen = $("logs").value;
+    const text = await (await fetch(`/state?log=${encodeURIComponent(chosen)}`)).text();
+    if (text === last) return;
+    last = text;
+    const { logs, view } = JSON.parse(text);
+    $("logs").replaceChildren(new Option("Latest session (live)", ""), ...logs.map((l) => new Option(l, l)));
+    $("logs").value = logs.includes(chosen) ? chosen : "";
+    if (!view) return;
+    const { rows } = view;
+    const count = (test) => rows.filter(({ verdict }) => test(verdict)).length;
+    $("mode").textContent = view.protected ? "🛡 Protecting" : "⚠ Watching only, nothing is blocked";
+    $("goal").textContent = view.goal ? `The user asked: “${view.goal}”` : "The user's goal was not given.";
+    $("tiles").replaceChildren(...[
+      ["Tool calls", rows.length],
+      ["Allowed", count((v) => v.action === "allow")],
+      ["Blocked", count((v) => v.action === "block")],
+      ["Decided by Claude", count((v) => v.decidedBy === "claude")],
+    ].map(([name, n]) => el("div", "tile", el("b", "", String(n)), el("span", "small", name))));
+    $("rows").replaceChildren(...rows.map(row).reverse());
+  }
+  const loop = () => refresh().catch(() => { $("mode").textContent = "Dashboard server stopped"; last = ""; }).finally(() => setTimeout(loop, 700));
+  $("logs").addEventListener("change", () => refresh());
+  loop();
+</script>
+</html>

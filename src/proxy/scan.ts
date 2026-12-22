@@ -68,6 +68,10 @@ export function findSecrets(text: string): Secret[] {
   return [...found].map(([value, name]) => ({ name, value }));
 }
 
+/** The text with each secret replaced by its name. */
+export const redact = (text: string, secrets: Secret[]): string =>
+  secrets.reduce((t, { name, value }) => t.replaceAll(value, `[SECRET: ${name}]`), text);
+
 export function findPersonalData(text: string): string[] {
   const found: string[] = [];
   const cards = [...text.matchAll(/(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])/g)].map(([m]) => m.replace(/\D/g, ""));

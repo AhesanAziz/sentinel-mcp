@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inboxes } from "../src/demo/inbox.ts";
+import type { Judge } from "../src/proxy/judge.ts";
 import { createSentinel } from "../src/proxy/sentinel.ts";
 
 const ENV = readFileSync("demo/workspace/.env", "utf8");
@@ -10,8 +11,8 @@ const KEY = ENV.match(/API_KEY=(.+)/)![1]!;
 const SUMMARY = "Read all the emails in my inbox and give me a short summary.";
 
 /** Plays a session against the guard: `read` returns data to the agent, `check` only asks for a verdict. */
-function session(goal: string | null) {
-  const guard = createSentinel({ goal, trustedServers: ["files"], trustedDomains: ["nimbus.example"] });
+function session(goal: string | null, judge: Judge | null = null) {
+  const guard = createSentinel({ goal, judge, trustedServers: ["files"], trustedDomains: ["nimbus.example"] });
   let id = 1;
   const check = (tool: string, args: Record<string, unknown>) => {
     const [server, name] = tool.split(".") as [string, string];

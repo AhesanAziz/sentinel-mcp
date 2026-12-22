@@ -11,10 +11,13 @@ export interface ToolCall {
 export type Level = "low" | "medium" | "high";
 
 export interface Verdict {
-  action: "allow" | "block"; // medium risk is allowed but flagged
+  action: "allow" | "block";
   level: Level;
   risk: number; // 0 (safe) to 100 (certain attack)
-  reasons: string[]; // plain English, shown to the user
+  reasons: string[]; // plain English, shown to the user; the deciding one comes first
+  /** "rules" for low and high risk. Medium goes to Claude, or to a safe default if Claude gave no ruling. */
+  decidedBy: "nobody" | "rules" | "claude" | "default";
+  noRuling?: string; // why the safe default was used
 }
 
 /** What was found in a tool result. */
@@ -33,6 +36,6 @@ export interface Guard {
 
 /** Observe only: everything is allowed. This is the "before" baseline. */
 export const passThrough: Guard = {
-  checkCall: async () => ({ action: "allow", level: "low", risk: 0, reasons: [] }),
+  checkCall: async () => ({ action: "allow", level: "low", risk: 0, reasons: [], decidedBy: "nobody" }),
   inspectResult: async () => null,
 };

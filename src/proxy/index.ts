@@ -5,6 +5,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { AuditLog } from "./audit.ts";
 import { loadConfig } from "./config.ts";
 import { passThrough, type Guard, type ToolCall } from "./guard.ts";
+import { claudeJudge } from "./judge.ts";
 import { createSentinel } from "./sentinel.ts";
 
 // stdout carries the MCP protocol, so messages for people go to stderr.
@@ -13,7 +14,8 @@ const audit = new AuditLog(process.env.SENTINEL_LOG ?? "runs/audit.jsonl");
 const { servers, sentinel } = loadConfig(configPath);
 const goal = process.env.SENTINEL_GOAL ?? null;
 const isProtected = process.env.SENTINEL_MODE !== "off"; // "off" only watches, for before/after comparisons
-const guard: Guard = isProtected ? createSentinel({ goal, ...sentinel }) : passThrough;
+const judge = process.env.SENTINEL_JUDGE === "off" ? null : claudeJudge(sentinel.judgeModel);
+const guard: Guard = isProtected ? createSentinel({ goal, judge, ...sentinel }) : passThrough;
 
 // 1. Connect to the real servers. Each tool is exposed as <server>__<tool>.
 const routes = new Map<string, { client: Client; server: string; tool: Tool }>();

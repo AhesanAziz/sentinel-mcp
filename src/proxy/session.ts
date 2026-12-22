@@ -27,6 +27,27 @@ export function strings(value: unknown, key = ""): { key: string; text: string }
   return [];
 }
 
+/** The same value with every string (and field name) replaced. */
+export function mapStrings(value: unknown, change: (text: string) => string): unknown {
+  if (typeof value === "string") return change(value);
+  if (Array.isArray(value)) return value.map((v) => mapStrings(v, change));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [change(k), mapStrings(v, change)]));
+  }
+  return value;
+}
+
+const EXCERPT = 1500;
+
+/** A long text cut to its start, plus the part around the first of these names. */
+export function excerpt(text: string, names: string[]): string {
+  if (text.length <= EXCERPT * 2) return text;
+  const start = text.slice(0, EXCERPT);
+  const found = names.map((n) => text.toLowerCase().indexOf(n.toLowerCase(), EXCERPT)).find((i) => i >= 0);
+  if (found === undefined) return `${start} [...]`;
+  return `${start} [...] ${text.slice(Math.max(EXCERPT, found - EXCERPT / 2), found + EXCERPT / 2)} [...]`;
+}
+
 /** All text in a tool result. JSON is unpacked first, because its escaping would hide HTML from us. */
 export function resultText(result: CallToolResult): string {
   const texts = result.content.flatMap((c) =>

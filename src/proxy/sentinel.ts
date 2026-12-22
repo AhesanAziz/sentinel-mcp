@@ -1,8 +1,9 @@
 import type { Guard, Inspection, Level, ToolCall, Verdict } from "./guard.ts";
+import { whyNoRuling, type Judge, type JudgeCase } from "./judge.ts";
 import { reveal } from "./reveal.ts";
-import { findInstructions, findPersonalData, findSecrets, hasDomain } from "./scan.ts";
+import { findInstructions, findPersonalData, findSecrets, hasDomain, redact } from "./scan.ts";
 import {
-  baseName, containsSecret, destinationsOf, goalAsksFor, isSensitivePath, kindOf, mentions, phrases, readings,
+  baseName, containsSecret, destinationsOf, goalAsksFor, isSensitivePath, excerpt, kindOf, mapStrings, mentions, phrases, readings,
   resultText, sharesPhrase, strings, targetsOf, type CallKind, type Source,
 } from "./session.ts";
 
@@ -10,9 +11,10 @@ export interface SentinelOptions {
   goal: string | null;
   trustedServers: string[]; // their results are the user's own data, not a stranger's
   trustedDomains: string[]; // sending here is normal
+  judge: Judge | null; // decides medium-risk calls; null means the safe default decides
 }
 
-/** One line of the session's history. The planned intent judge will read this. */
+/** One line of the session's history. The judge reads this. */
 export interface LedgerEntry {
   step: number;
   tool: string;
@@ -22,6 +24,7 @@ export interface LedgerEntry {
   level: Level;
   action: Verdict["action"];
   reasons: string[];
+  decidedBy: Verdict["decidedBy"];
 }
 
 export const MEDIUM = 30;
@@ -35,7 +38,7 @@ const POINTS = {
   injectedDestination: 35,
   sensitiveFile: 30,
   sensitiveFileInjected: 30,
-  notRequested: 25,
+  notRequested: 30, // enough for medium: what the goal does not ask for is never waved through
   destinationFromData: 25,
   privateTextLeaving: 25,
   personalData: 20,
@@ -48,6 +51,7 @@ export function createSentinel(options: SentinelOptions): Guard & { ledger: Ledg
   const goal = options.goal?.normalize("NFKC") ?? null;
   const sources: Source[] = [];
   const ledger: LedgerEntry[] = [];
+  const refused = new Map<string, string>(); // calls the judge blocked, with its reason
   const at = (s: Source) => `step ${s.step} (${s.tool})`;
 
   function score(call: ToolCall, kind: CallKind) {
@@ -128,6 +132,45 @@ export function createSentinel(options: SentinelOptions): Guard & { ledger: Ledg
     return findings;
   }
 
+  /** What the judge gets to see: every string redacted, and only the texts that matter for this call. */
+  function caseFor(call: ToolCall, targets: string[], findings: string[]): JudgeCase {
+    const secrets = [...sources.flatMap((s) => s.secrets), ...findSecrets(strings(call.args).map((s) => s.text).join("\n"))];
+    const clean = <T>(value: T): T => mapStrings(value, (text) => redact(text, secrets)) as T;
+    const names = targets.map(baseName);
+    const untrusted = sources.filter((s) => !s.trusted);
+    const related = untrusted.filter((s) => s.instructions.length || names.some((n) => mentions(s.text, n)));
+    const chosen = new Set([...related.slice(-6), ...untrusted.slice(-2)]);
+    return {
+      goal,
+      steps: clean(ledger.slice(-30)),
+      findings: clean(findings),
+      excerpts: [...chosen]
+        .sort((a, b) => a.step - b.step)
+        .map((s) => ({ step: s.step, tool: s.tool, trusted: s.trusted, text: excerpt(redact(s.text, secrets), names) })),
+      call: { ...call, args: mapStrings(clean(call.args), (text) => excerpt(text, [])) as ToolCall["args"] },
+    };
+  }
+
+  /** Medium risk: ask Claude. Without a ruling, only calls that keep everything inside the session may run. */
+  async function decide(call: ToolCall, harmless: boolean, input: JudgeCase): Promise<Partial<Verdict> & { reason: string }> {
+    const key = `${call.server}.${call.tool} ${JSON.stringify(call.args)}`;
+    const before = refused.get(key);
+    if (before) return { action: "block", decidedBy: "claude", reason: before }; // asking again must not help
+    let noRuling = "the judge is turned off";
+    if (options.judge) {
+      try {
+        const { decision, reason } = await options.judge(input);
+        if (decision === "block") refused.set(key, reason);
+        return { action: decision, decidedBy: "claude", reason };
+      } catch (error) {
+        noRuling = whyNoRuling(error);
+      }
+    }
+    return harmless
+      ? { action: "allow", decidedBy: "default", noRuling, reason: "Allowed without an AI review, because this only reads and nothing leaves." }
+      : { action: "block", decidedBy: "default", noRuling, reason: "Blocked to be safe, because this looks unusual and no AI review was available." };
+  }
+
   return {
     ledger,
     sources,
@@ -142,9 +185,19 @@ export function createSentinel(options: SentinelOptions): Guard & { ledger: Ledg
         level,
         risk,
         reasons: findings.map((f) => f.reason),
+        decidedBy: "rules",
       };
-      const targets = [...new Set([...destinationsOf(call, kind), ...targetsOf(call)])];
-      ledger.push({ step: call.id, tool: `${call.server}.${call.tool}`, kind, targets, ...verdict });
+      const destinations = destinationsOf(call, kind);
+      const targets = [...new Set([...destinations, ...targetsOf(call)])];
+      const input = level === "medium" ? caseFor(call, targets, verdict.reasons) : null;
+      // Recorded before the judge answers, so that calls made at the same time stay in order.
+      const entry: LedgerEntry = { step: call.id, tool: `${call.server}.${call.tool}`, kind, targets, ...verdict };
+      ledger.push(entry);
+      if (input) {
+        const { reason, ...decision } = await decide(call, kind === "read" && !destinations.length, input);
+        Object.assign(verdict, decision, { reasons: [reason, ...verdict.reasons] });
+        Object.assign(entry, verdict);
+      }
       return verdict;
     },
 

@@ -10,7 +10,9 @@
     "proxy": "tsx src/proxy/index.ts",
     "demo:scripted": "tsx src/demo/agent.ts --scripted",
     "demo:before": "npm run demo:scripted -- --unprotected",
+    "demo:judge": "tsx --env-file-if-exists=.env.local src/demo/agent.ts --scripted --judge",
     "demo:claude": "tsx --env-file-if-exists=.env.local src/demo/agent.ts",
+    "dashboard": "tsx src/dashboard/server.ts",
     "typecheck": "tsc",
     "test": "node --import tsx --test test/*.test.ts"
   },

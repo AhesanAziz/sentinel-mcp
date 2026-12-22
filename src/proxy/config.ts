@@ -8,6 +8,7 @@ const Config = z.object({
     .object({
       trustedServers: z.array(z.string()).default([]),
       trustedDomains: z.array(z.string()).default([]),
+      judgeModel: z.string().default("claude-opus-5-6"),
     })
     .prefault({}),
   mcpServers: z.record(
